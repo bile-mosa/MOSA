@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useParams } from "next/navigation";
 import { jsPDF } from "jspdf";
 import { getSupabase } from "../../../lib/supabase";
@@ -30,9 +30,48 @@ type Member = {
   public_email: string | null;
 };
 
+const styles: Record<string, CSSProperties> = {
+  page: {
+    minHeight: "100vh",
+    background: "#f5f6fa",
+    color: "#172033",
+    padding: "40px 20px",
+    fontFamily: "Arial, sans-serif",
+  },
+  container: {
+    maxWidth: "900px",
+    margin: "0 auto",
+  },
+  card: {
+    background: "#ffffff",
+    borderRadius: "18px",
+    padding: "28px",
+    marginBottom: "22px",
+    boxShadow: "0 4px 20px rgba(0,0,0,0.05)",
+  },
+  button: {
+    display: "inline-block",
+    padding: "12px 18px",
+    borderRadius: "10px",
+    border: "none",
+    background: "#172033",
+    color: "#ffffff",
+    textDecoration: "none",
+    cursor: "pointer",
+    fontWeight: 600,
+    margin: "5px",
+  },
+};
+
+function getWhatsAppLink(phone: string) {
+  const cleanNumber = phone.replace(/\D/g, "");
+  return `https://wa.me/${cleanNumber}`;
+}
+
 export default function PublicProfilePage() {
   const params = useParams();
-  const id = params.id as string;
+  const rawId = params?.id;
+  const id = Array.isArray(rawId) ? rawId[0] : rawId;
 
   const [member, setMember] = useState<Member | null>(null);
   const [achievements, setAchievements] = useState<Achievement[]>([]);
@@ -41,695 +80,403 @@ export default function PublicProfilePage() {
   const [generatingPDF, setGeneratingPDF] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function loadMember() {
-      const supabase = getSupabase();
-
-      const { data: userData, error: userError } =
-        await supabase.auth.getUser();
-
-      if (userError || !userData.user) {
-        window.location.assign("/login");
-        return;
-      }
-
-      const { data, error } = await supabase
-        .from("profiles")
-        .select(
-          "id, full_name, city, bio, avatar_url, skills, whatsapp, public_email"
-        )
-        .eq("id", id)
-        .maybeSingle();
-
-      if (error) {
-        setErrorMessage("Impossible de charger ce profil.");
+      if (!id) {
+        setErrorMessage("Profil introuvable : identifiant manquant.");
         setLoading(false);
         return;
       }
 
-      if (!data) {
-        setErrorMessage("Ce membre n'existe pas.");
-        setLoading(false);
-        return;
+      try {
+        const supabase = getSupabase();
+        const { data: userData, error: userError } =
+          await supabase.auth.getUser();
+
+        if (userError || !userData.user) {
+          window.location.assign("/login");
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from("profiles")
+          .select(
+            "id, full_name, city, bio, avatar_url, skills, whatsapp, public_email"
+          )
+          .eq("id", id)
+          .maybeSingle();
+
+        if (cancelled) return;
+
+        if (error) {
+          console.error("Erreur de chargement du profil :", error);
+          setErrorMessage("Impossible de charger ce profil.");
+          return;
+        }
+
+        if (!data) {
+          setErrorMessage("Ce membre n'existe pas.");
+          return;
+        }
+
+        setMember(data as unknown as Member);
+
+        const { data: projects, error: projectsError } = await supabase
+          .from("achievements")
+          .select("id, title, description, image_url, created_at")
+          .eq("user_id", id)
+          .order("created_at", { ascending: false });
+
+        if (cancelled) return;
+
+        if (projectsError) {
+          console.error(
+            "Erreur de chargement des réalisations :",
+            projectsError
+          );
+        } else {
+          setAchievements((projects || []) as Achievement[]);
+        }
+      } catch (error) {
+        console.error("Erreur inattendue :", error);
+        if (!cancelled) {
+          setErrorMessage("Une erreur est survenue pendant le chargement.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-
-      setMember(data as Member);
-
-      const { data: projects, error: projectsError } = await supabase
-        .from("achievements")
-        .select("id, title, description, image_url, created_at")
-        .eq("user_id", id)
-        .order("created_at", { ascending: false });
-
-      if (projectsError) {
-        console.error(projectsError);
-      } else {
-        setAchievements(projects || []);
-      }
-
-      setLoading(false);
     }
 
-    if (id) loadMember();
+    loadMember();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
-  function getWhatsAppLink(phone: string) {
-    const cleanNumber = phone.replace(/\D/g, "");
-    return `https://wa.me/${cleanNumber}`;
-  }
-
-  async function downloadCV() {
+  function downloadCV() {
     if (!member) return;
 
     setGeneratingPDF(true);
 
     try {
-      const doc = new jsPDF();
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const margin = 20;
-      const contentWidth = pageWidth - margin * 2;
-      let y = 68;
+      const pdf = new jsPDF();
+      let y = 25;
 
-      const gold = [181, 139, 65] as [number, number, number];
-      const black = [20, 20, 20] as [number, number, number];
-      const grey = [95, 95, 95] as [number, number, number];
+      pdf.setFontSize(22);
+      pdf.text(member.full_name || "Profil MOSA", 20, y);
+      y += 12;
 
-      // Préparer la photo du profil
-      
-async function getAvatarImage(): Promise<string | null> {
-  if (!member.avatar_url) return null;
+      pdf.setFontSize(11);
+      pdf.text(`Ville : ${member.city || "Non renseignée"}`, 20, y);
+      y += 15;
 
-  try {
-    const response = await fetch(member.avatar_url);
-    if (!response.ok) return null;
+      pdf.setFontSize(15);
+      pdf.text("À propos", 20, y);
+      y += 8;
 
-    const blob = await response.blob();
+      pdf.setFontSize(11);
+      const bio = pdf.splitTextToSize(
+        member.bio || "Aucune biographie renseignée.",
+        170
+      );
+      pdf.text(bio, 20, y);
+      y += bio.length * 6 + 10;
 
-    return await new Promise((resolve) => {
-      const reader = new FileReader();
+      pdf.setFontSize(15);
+      pdf.text("Compétences", 20, y);
+      y += 9;
 
-      reader.onloadend = () => {
-        if (typeof reader.result === "string") {
-          resolve(reader.result);
-        } else {
-          resolve(null);
-        }
-      };
-
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
-  } catch (error) {
-    console.error("Erreur de chargement de la photo :", error);
-    return null;
-  }
-}
-
-
-      function addPageIfNeeded(height: number) {
-        if (y + height > pageHeight - 22) {
-          doc.addPage();
-          y = 22;
-        }
-      }
-
-      function addSection(title: string) {
-        addPageIfNeeded(18);
-        y += 5;
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(13);
-        doc.setTextColor(...gold);
-        doc.text(title.toUpperCase(), margin, y);
-
-        y += 3;
-        doc.setDrawColor(...gold);
-        doc.line(margin, y, pageWidth - margin, y);
+      pdf.setFontSize(11);
+      if (member.skills?.length) {
+        member.skills.forEach((skill) => {
+          if (y > 270) {
+            pdf.addPage();
+            y = 20;
+          }
+          pdf.text(`- ${skill.name} : ${skill.level}`, 20, y);
+          y += 8;
+        });
+      } else {
+        pdf.text("Aucune compétence renseignée.", 20, y);
         y += 8;
       }
 
-      function addParagraph(value: string, fontSize = 10) {
-        if (!value.trim()) return;
-
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(fontSize);
-        doc.setTextColor(...grey);
-
-        const lines = doc.splitTextToSize(value, contentWidth);
-
-        for (const line of lines) {
-          addPageIfNeeded(6);
-          doc.text(line, margin, y);
-          y += 6;
-        }
-
-        y += 3;
+      y += 8;
+      if (y > 260) {
+        pdf.addPage();
+        y = 20;
       }
 
-      const avatar = await getAvatarImage();
+      pdf.setFontSize(15);
+      pdf.text("Réalisations", 20, y);
+      y += 9;
 
-      // En-tête noir et or
-      doc.setFillColor(...black);
-      doc.rect(0, 0, pageWidth, 55, "F");
-
-      doc.setTextColor(...gold);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(23);
-      doc.text("MOSA.", margin, 20);
-
-      if (avatar) {
-        doc.addImage(avatar, "JPEG", margin, 27, 23, 23);
-      }
-
-      const nameX = avatar ? 50 : margin;
-
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(16);
-      const nameLines = doc.splitTextToSize(
-        member.full_name || "Membre MOSA",
-        pageWidth - nameX - margin
-      );
-      doc.text(nameLines, nameX, 38);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(220, 220, 220);
-      doc.text("CURRICULUM VITAE", pageWidth - margin, 20, {
-        align: "right",
-      });
-
-      // Identité
-      addSection("Identité professionnelle");
-      addParagraph(`Nom complet : ${member.full_name || "Non renseigné"}`);
-      addParagraph(`Ville : ${member.city || "Non renseignée"}`);
-
-      // Coordonnées
-      addSection("Coordonnées professionnelles");
-
-      if (member.public_email) {
-        addParagraph(`E-mail : ${member.public_email}`);
-      }
-
-      if (member.whatsapp) {
-        addParagraph(`WhatsApp : ${member.whatsapp}`);
-      }
-
-      if (!member.public_email && !member.whatsapp) {
-        addParagraph("Aucune coordonnée professionnelle renseignée.");
-      }
-
-      // Présentation
-      addSection("Présentation personnelle");
-      addParagraph(
-        member.bio || "Aucune présentation professionnelle renseignée."
-      );
-
-      // Compétences
-      addSection("Compétences professionnelles");
-
-      if (member.skills && member.skills.length > 0) {
-        member.skills.forEach((skill) => {
-          addParagraph(`${skill.name} — Niveau : ${skill.level}`);
-        });
-      } else {
-        addParagraph("Aucune compétence renseignée.");
-      }
-
-      // Réalisations
-      addSection("Réalisations professionnelles");
-
-      if (achievements.length > 0) {
-        achievements.forEach((project) => {
-          addPageIfNeeded(15);
-
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(11);
-          doc.setTextColor(...black);
-
-          const titleLines = doc.splitTextToSize(
-            project.title,
-            contentWidth
+      pdf.setFontSize(11);
+      if (achievements.length) {
+        achievements.forEach((achievement) => {
+          const lines = pdf.splitTextToSize(
+            `${achievement.title} - ${achievement.description || ""}`,
+            170
           );
 
-          titleLines.forEach((line: string) => {
-            addPageIfNeeded(6);
-            doc.text(line, margin, y);
-            y += 6;
-          });
-
-          if (project.description) {
-            addParagraph(project.description);
+          if (y + lines.length * 6 > 280) {
+            pdf.addPage();
+            y = 20;
           }
 
-          addPageIfNeeded(8);
-          doc.setFont("helvetica", "italic");
-          doc.setFontSize(9);
-          doc.setTextColor(...grey);
-
-          doc.text(
-            `Date : ${new Date(project.created_at).toLocaleDateString("fr-FR")}`,
-            margin,
-            y
-          );
-
-          y += 9;
+          pdf.text(lines, 20, y);
+          y += lines.length * 6 + 5;
         });
       } else {
-        addParagraph("Aucune réalisation renseignée.");
+        pdf.text("Aucune réalisation renseignée.", 20, y);
       }
 
-      // Pied de page
-      const totalPages = doc.getNumberOfPages();
-
-      for (let page = 1; page <= totalPages; page++) {
-        doc.setPage(page);
-        doc.setDrawColor(...gold);
-        doc.line(
-          margin,
-          pageHeight - 13,
-          pageWidth - margin,
-          pageHeight - 13
-        );
-
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8);
-        doc.setTextColor(...grey);
-
-        doc.text(
-          "MOSA. - YOUR SKILLS. YOUR PROOF. YOUR FUTURE.",
-          margin,
-          pageHeight - 8
-        );
-
-        doc.text(
-          `Page ${page}/${totalPages}`,
-          pageWidth - margin,
-          pageHeight - 8,
-          { align: "right" }
-        );
-      }
-
-      const fileName = (member.full_name || "Membre_MOSA")
-        .trim()
-        .replace(/[^a-zA-Z0-9_-]/g, "_");
-
-      doc.save(`CV_${fileName}.pdf`);
+      pdf.save("CV-MOSA.pdf");
     } catch (error) {
-      console.error("Erreur de génération du CV :", error);
-      alert("Impossible de générer le CV. Vérifie ta connexion et réessaie.");
+      console.error("Erreur lors de la création du PDF :", error);
+      alert("Impossible de générer le CV.");
     } finally {
       setGeneratingPDF(false);
     }
   }
 
   if (loading) {
-    return <main style={styles.page}>Chargement du profil...</main>;
-  }
-
-  if (!member) {
     return (
       <main style={styles.page}>
-        <header style={styles.header}>
-          <a href="/dashboard" style={styles.logo}>MOSA.</a>
-          <a href="/members" style={styles.back}>← Les membres</a>
-        </header>
-        <p style={styles.error}>{errorMessage}</p>
+        <div style={styles.container}>
+          <p>Chargement du profil...</p>
+        </div>
       </main>
     );
   }
 
-  return (
-    <main style={styles.page}>
-      <header style={styles.header}>
-        <a href="/dashboard" style={styles.logo}>MOSA.</a>
-        <a href="/members" style={styles.back}>← Les membres</a>
-      </header>
-
-      <section style={styles.container}>
-        <div style={styles.card}>
-          <div style={styles.cover}>
-            <span style={styles.coverText}>MOSA. PROFESSIONAL PROFILE</span>
-          </div>
-
-          <div style={styles.content}>
-            <div style={styles.avatar}>
-              {member.avatar_url ? (
-                <img
-                  src={member.avatar_url}
-                  alt={member.full_name || "Membre MOSA"}
-                  style={styles.avatarImage}
-                />
-              ) : (
-                "👤"
-              )}
-            </div>
-
-            <p style={styles.eyebrow}>PROFIL PROFESSIONNEL</p>
-
-            <h1 style={styles.name}>
-              {member.full_name || "Membre MOSA"}
-            </h1>
-
-            <p style={styles.city}>
-              📍 {member.city || "Ville non renseignée"}
-            </p>
-
-            <div style={styles.divider} />
-
-            <h2 style={styles.sectionTitle}>À propos de moi</h2>
-            <p style={styles.bio}>
-              {member.bio || "Ce membre n'a pas encore ajouté de présentation."}
-            </p>
-
-            <div style={styles.divider} />
-
-            <h2 style={styles.sectionTitle}>Mes compétences</h2>
-
-            {!member.skills || member.skills.length === 0 ? (
-              <p style={styles.bio}>
-                Aucune compétence ajoutée pour le moment.
-              </p>
-            ) : (
-              <div style={styles.skillsContainer}>
-                {member.skills.map((skill, index) => (
-                  <div key={`${skill.name}-${index}`} style={styles.skillCard}>
-                    <strong style={styles.skillName}>{skill.name}</strong>
-                    <span style={styles.skillLevel}>
-                      Niveau : {skill.level}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div style={styles.divider} />
-
-            <h2 style={styles.sectionTitle}>Mes réalisations</h2>
-
-            {achievements.length === 0 ? (
-              <p style={styles.bio}>
-                Aucune réalisation ajoutée pour le moment.
-              </p>
-            ) : (
-              <div style={styles.projectsContainer}>
-                {achievements.map((project) => (
-                  <article key={project.id} style={styles.projectCard}>
-                    {project.image_url && (
-                      <img
-                        src={project.image_url}
-                        alt={project.title}
-                        style={styles.projectImage}
-                      />
-                    )}
-
-                    <div style={styles.projectContent}>
-                      <h3 style={styles.projectTitle}>{project.title}</h3>
-                      <p style={styles.projectDescription}>
-                        {project.description || "Aucune description."}
-                      </p>
-                      <p style={styles.projectDate}>
-                        Réalisé le{" "}
-                        {new Date(project.created_at).toLocaleDateString("fr-FR")}
-                      </p>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-
-            <div style={styles.divider} />
-
-            <h2 style={styles.sectionTitle}>Mon CV professionnel</h2>
-
-            <p style={styles.bio}>
-              Télécharge ton CV avec ta photo, tes coordonnées,
-              ta présentation, tes compétences et tes réalisations.
-            </p>
-
-            <button
-              type="button"
-              onClick={downloadCV}
-              disabled={generatingPDF}
-              style={{
-                ...styles.downloadButton,
-                opacity: generatingPDF ? 0.6 : 1,
-              }}
-            >
-              {generatingPDF
-                ? "Préparation du CV..."
-                : "📄 Télécharger mon CV en PDF"}
-            </button>
-
-            <div style={styles.divider} />
-
-            <h2 style={styles.sectionTitle}>Me contacter</h2>
-
-            <p style={styles.bio}>
-              Tu souhaites collaborer avec ce professionnel ou lui proposer une opportunité ?
-            </p>
-
-            <div style={styles.contactContainer}>
-              {member.whatsapp && (
-                <a
-                  href={getWhatsAppLink(member.whatsapp)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={styles.whatsappButton}
-                >
-                  💬 Contacter sur WhatsApp
-                </a>
-              )}
-
-              {member.public_email && (
-                <a
-                  href={`mailto:${member.public_email}`}
-                  style={styles.emailButton}
-                >
-                  ✉️ Envoyer un e-mail
-                </a>
-              )}
-
-              {!member.whatsapp && !member.public_email && (
-                <p style={styles.bio}>
-                  Ce membre n'a pas encore renseigné ses coordonnées publiques.
-                </p>
-              )}
-            </div>
-
-            <div style={styles.footer}>
-              <p>YOUR SKILLS. YOUR PROOF. YOUR FUTURE.</p>
-              <span>MEMBRE MOSA</span>
-            </div>
+    if (errorMessage || member === null) {
+    return (
+      <main style={styles.page}>
+        <div style={styles.container}>
+          <div style={styles.card}>
+            <h2>Profil indisponible</h2>
+            <p>{errorMessage || "Ce profil est introuvable."}</p>
+            <a href="/members" style={styles.button}>
+              Retour aux membres
+            </a>
           </div>
         </div>
-      </section>
+      </main>
+    );
+  }
+  if (member === null) {
+    return null;
+  }
+  return (
+    <main style={styles.page}>
+      <div style={styles.container}>
+        <div style={styles.card}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "22px",
+              flexWrap: "wrap",
+            }}
+          >
+            {member.avatar_url ? (
+              <img
+                src={member.avatar_url}
+                alt={member.full_name || "Photo du membre"}
+                style={{
+                  width: "115px",
+                  height: "115px",
+                  borderRadius: "50%",
+                  objectFit: "cover",
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: "115px",
+                  height: "115px",
+                  borderRadius: "50%",
+                  background: "#e5e7eb",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "40px",
+                }}
+              >
+                👤
+              </div>
+            )}
+
+            <div>
+              <h1 style={{ margin: "0 0 8px", fontSize: "28px" }}>
+                {member.full_name || "Membre MOSA"}
+              </h1>
+              <p style={{ color: "#64748b", margin: 0 }}>
+                📍 {member.city || "Ville non renseignée"}
+              </p>
+              <p style={{ color: "#64748b" }}>Profil professionnel MOSA</p>
+            </div>
+          </div>
+
+          <button
+            onClick={downloadCV}
+            disabled={generatingPDF}
+            style={{
+              ...styles.button,
+              opacity: generatingPDF ? 0.6 : 1,
+            }}
+          >
+            {generatingPDF ? "Préparation..." : "Télécharger mon CV PDF"}
+          </button>
+        </div>
+
+        <section style={styles.card}>
+          <h2>À propos</h2>
+          <p style={{ lineHeight: 1.8, color: "#475569" }}>
+            {member.bio || "Ce membre n'a pas encore ajouté de biographie."}
+          </p>
+        </section>
+
+        <section style={styles.card}>
+          <h2>Compétences</h2>
+
+          {member.skills && member.skills.length > 0 ? (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "10px",
+              }}
+            >
+              {member.skills.map((skill, index) => (
+                <div
+                  key={`${skill.name}-${index}`}
+                  style={{
+                    background: "#eef2ff",
+                    padding: "12px 15px",
+                    borderRadius: "10px",
+                  }}
+                >
+                  <strong>{skill.name}</strong>
+                  <div
+                    style={{
+                      fontSize: "12px",
+                      color: "#64748b",
+                      marginTop: "4px",
+                    }}
+                  >
+                    {skill.level}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p>Aucune compétence renseignée pour le moment.</p>
+          )}
+        </section>
+
+        <section style={styles.card}>
+          <h2>Réalisations et projets</h2>
+
+          {achievements.length > 0 ? (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: "18px",
+              }}
+            >
+              {achievements.map((achievement) => (
+                <article
+                  key={achievement.id}
+                  style={{
+                    border: "1px solid #e5e7eb",
+                    borderRadius: "12px",
+                    overflow: "hidden",
+                  }}
+                >
+                  {achievement.image_url && (
+                    <img
+                      src={achievement.image_url}
+                      alt={achievement.title}
+                      style={{
+                        width: "100%",
+                        height: "170px",
+                        objectFit: "cover",
+                      }}
+                    />
+                  )}
+
+                  <div style={{ padding: "15px" }}>
+                    <h3 style={{ marginTop: 0 }}>{achievement.title}</h3>
+                    <p style={{ color: "#64748b", lineHeight: 1.6 }}>
+                      {achievement.description || "Aucune description."}
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p>Ce membre n'a pas encore publié de réalisation.</p>
+          )}
+        </section>
+
+        <section style={styles.card}>
+          <h2>Contacter ce membre</h2>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "10px",
+            }}
+          >
+            {member.whatsapp && (
+              <a
+                href={getWhatsAppLink(member.whatsapp)}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  ...styles.button,
+                  background: "#16a34a",
+                }}
+              >
+                Contacter sur WhatsApp
+              </a>
+            )}
+
+            {member.public_email && (
+              <a
+                href={`mailto:${member.public_email}`}
+                style={{
+                  ...styles.button,
+                  background: "#2563eb",
+                }}
+              >
+                Envoyer un e-mail
+              </a>
+            )}
+
+            {!member.whatsapp && !member.public_email && (
+              <p>Ce membre n'a pas encore renseigné ses contacts.</p>
+            )}
+          </div>
+        </section>
+
+        <div style={{ textAlign: "center", padding: "15px" }}>
+          <a href="/members" style={{ color: "#475569" }}>
+            ← Retour à la liste des membres
+          </a>
+          <p style={{ color: "#94a3b8", fontSize: "13px" }}>
+            Présenté avec MOSA
+          </p>
+        </div>
+      </div>
     </main>
   );
 }
-
-const styles: { [key: string]: React.CSSProperties } = {
-  page: {
-    minHeight: "100vh",
-    background: "#0b0b0b",
-    color: "white",
-    padding: "25px 7%",
-    fontFamily: "Arial, sans-serif",
-  },
-  header: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderBottom: "1px solid #493a20",
-    paddingBottom: 20,
-  },
-  logo: {
-    color: "#d5ad62",
-    fontSize: 25,
-    fontWeight: 800,
-    letterSpacing: 5,
-    textDecoration: "none",
-  },
-  back: {
-    color: "#d5ad62",
-    textDecoration: "none",
-  },
-  container: {
-    maxWidth: 850,
-    margin: "55px auto",
-  },
-  card: {
-    background: "#151515",
-    border: "1px solid #493a20",
-    borderRadius: 18,
-    overflow: "hidden",
-  },
-  cover: {
-    height: 170,
-    background: "linear-gradient(120deg, #211a10, #594323, #17130d)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  coverText: {
-    color: "#d5ad62",
-    letterSpacing: 4,
-    fontSize: 12,
-  },
-  content: {
-    padding: "0 35px 35px",
-  },
-  avatar: {
-    width: 125,
-    height: 125,
-    borderRadius: "50%",
-    overflow: "hidden",
-    background: "#292116",
-    border: "4px solid #151515",
-    marginTop: -65,
-    display: "grid",
-    placeItems: "center",
-    fontSize: 45,
-  },
-  avatarImage: {
-    width: "100%",
-    height: "100%",
-    objectFit: "cover",
-  },
-  eyebrow: {
-    color: "#d5ad62",
-    fontSize: 11,
-    letterSpacing: 3,
-    marginTop: 25,
-  },
-  name: {
-    fontSize: "clamp(28px, 5vw, 42px)",
-    marginBottom: 10,
-  },
-  city: {
-    color: "#d5ad62",
-  },
-  divider: {
-    height: 1,
-    background: "#493a20",
-    margin: "30px 0",
-  },
-  sectionTitle: {
-    fontSize: 21,
-    marginBottom: 15,
-  },
-  bio: {
-    color: "#aaa",
-    lineHeight: 1.9,
-    fontSize: 16,
-    whiteSpace: "pre-wrap",
-  },
-  skillsContainer: {
-    display: "flex",
-    flexWrap: "wrap",
-    gap: 12,
-  },
-  skillCard: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 10,
-    background: "#1b1b1b",
-    border: "1px solid #493a20",
-    borderRadius: 10,
-    padding: 16,
-    minWidth: 180,
-  },
-  skillName: {
-    color: "white",
-    fontSize: 15,
-  },
-  skillLevel: {
-    color: "#d5ad62",
-    fontSize: 13,
-  },
-  projectsContainer: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-    gap: 18,
-  },
-  projectCard: {
-    background: "#1b1b1b",
-    border: "1px solid #493a20",
-    borderRadius: 10,
-    overflow: "hidden",
-  },
-  projectImage: {
-    width: "100%",
-    height: 190,
-    objectFit: "cover",
-  },
-  projectContent: {
-    padding: 18,
-  },
-  projectTitle: {
-    color: "#d5ad62",
-    fontSize: 18,
-    marginTop: 0,
-  },
-  projectDescription: {
-    color: "#bbb",
-    lineHeight: 1.7,
-    whiteSpace: "pre-wrap",
-  },
-  projectDate: {
-    color: "#777",
-    fontSize: 12,
-  },
-  downloadButton: {
-    display: "block",
-    width: "100%",
-    padding: 16,
-    marginTop: 20,
-    background: "#d5ad62",
-    color: "#111",
-    border: 0,
-    borderRadius: 8,
-    fontWeight: 800,
-    fontSize: 15,
-    cursor: "pointer",
-  },
-  contactContainer: {
-    display: "flex",
-    flexWrap: "wrap",
-    gap: 15,
-    marginTop: 20,
-  },
-  whatsappButton: {
-    display: "inline-block",
-    padding: "14px 20px",
-    background: "#176b3a",
-    color: "white",
-    borderRadius: 8,
-    textDecoration: "none",
-    fontWeight: 700,
-  },
-  emailButton: {
-    display: "inline-block",
-    padding: "14px 20px",
-    background: "#d5ad62",
-    color: "#111",
-    borderRadius: 8,
-    textDecoration: "none",
-    fontWeight: 700,
-  },
-  footer: {
-    marginTop: 55,
-    paddingTop: 20,
-    borderTop: "1px solid #493a20",
-    color: "#777",
-    fontSize: 10,
-    letterSpacing: 2,
-    display: "flex",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  error: {
-    color: "#ff8888",
-    marginTop: 40,
-  },
-};
