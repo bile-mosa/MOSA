@@ -78,6 +78,7 @@ export default function PublicProfilePage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [generatingPDF, setGeneratingPDF] = useState(false);
+  const [copyMessage, setCopyMessage] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -156,6 +157,61 @@ export default function PublicProfilePage() {
       cancelled = true;
     };
   }, [id]);
+
+  async function copyProfileLink() {
+    const profileUrl = window.location.href;
+
+    try {
+      await navigator.clipboard.writeText(profileUrl);
+      setCopyMessage("Lien copié avec succès !");
+    } catch {
+      const textArea = document.createElement("textarea");
+      textArea.value = profileUrl;
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
+      document.body.appendChild(textArea);
+      textArea.select();
+
+      const copied = document.execCommand("copy");
+      document.body.removeChild(textArea);
+
+      setCopyMessage(
+        copied
+          ? "Lien copié avec succès !"
+          : "Impossible de copier le lien. Copie l'adresse du navigateur."
+      );
+    }
+
+    window.setTimeout(() => setCopyMessage(""), 3000);
+  }
+
+  async function shareProfile() {
+    const profileUrl = window.location.href;
+    const shareData = {
+      title: `${member?.full_name || "Profil MOSA"} - MOSA`,
+      text: `Découvre mon profil professionnel sur MOSA.`,
+      url: profileUrl,
+    };
+
+    if (navigator.share) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(
+        `${shareData.text} ${profileUrl}`
+      )}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
+  }
 
   function downloadCV() {
     if (!member) return;
@@ -254,7 +310,7 @@ export default function PublicProfilePage() {
     );
   }
 
-    if (errorMessage || member === null) {
+  if (errorMessage || member === null) {
     return (
       <main style={styles.page}>
         <div style={styles.container}>
@@ -269,9 +325,7 @@ export default function PublicProfilePage() {
       </main>
     );
   }
-  if (member === null) {
-    return null;
-  }
+
   return (
     <main style={styles.page}>
       <div style={styles.container}>
@@ -323,16 +377,52 @@ export default function PublicProfilePage() {
             </div>
           </div>
 
-          <button
-            onClick={downloadCV}
-            disabled={generatingPDF}
+          <div
             style={{
-              ...styles.button,
-              opacity: generatingPDF ? 0.6 : 1,
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "8px",
+              marginTop: "18px",
             }}
           >
-            {generatingPDF ? "Préparation..." : "Télécharger mon CV PDF"}
-          </button>
+            <button
+              onClick={copyProfileLink}
+              style={{ ...styles.button, background: "#2563eb" }}
+            >
+              Copier mon lien
+            </button>
+
+            <button
+              onClick={shareProfile}
+              style={{ ...styles.button, background: "#16a34a" }}
+            >
+              Partager mon profil
+            </button>
+
+            <button
+              onClick={downloadCV}
+              disabled={generatingPDF}
+              style={{
+                ...styles.button,
+                opacity: generatingPDF ? 0.6 : 1,
+              }}
+            >
+              {generatingPDF ? "Préparation..." : "Télécharger mon CV PDF"}
+            </button>
+          </div>
+
+          {copyMessage && (
+            <p
+              role="status"
+              style={{
+                color: "#15803d",
+                fontWeight: 600,
+                marginTop: "10px",
+              }}
+            >
+              {copyMessage}
+            </p>
+          )}
         </div>
 
         <section style={styles.card}>
